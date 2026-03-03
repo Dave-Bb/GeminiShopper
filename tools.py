@@ -1,6 +1,7 @@
 """Gemini tool definitions and handler."""
 
-# --- Tool Definitions (max 5 for Live API) ---
+# --- Tool Definitions for Gemini Live API ---
+# No hard tool limit: 128 (Vertex AI) / 512 (AI Studio). Recommended 10-20 for quality.
 
 SAVE_ITEM_TOOL = {
     "name": "save_item",
