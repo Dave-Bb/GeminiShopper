@@ -109,6 +109,26 @@ class AudioManager:
             except asyncio.QueueEmpty:
                 break
 
+    def clear_mic(self):
+        """Clear the mic queue of stale audio data."""
+        while not self.mic_queue.empty():
+            try:
+                self.mic_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+
+    def flush_mic_stream(self):
+        """Flush OS-level mic buffer by stopping and restarting the stream.
+
+        Prevents stale buffered audio from being sent after a reconnect.
+        """
+        if self._mic_stream and self._running:
+            try:
+                self._mic_stream.stop_stream()
+                self._mic_stream.start_stream()
+            except Exception:
+                pass
+
     def toggle_mute(self) -> bool:
         """Toggle mic mute. Returns new muted state."""
         self.muted = not self.muted

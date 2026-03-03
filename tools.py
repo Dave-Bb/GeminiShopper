@@ -49,14 +49,15 @@ MANAGE_SESSION_TOOL = {
         "Manage shopping sessions. "
         "'start' begins a new session with a category, "
         "'end' finishes the current session, "
-        "'status' checks current session info."
+        "'status' checks current session info, "
+        "'sync_sheet' syncs current items to Google Sheets."
     ),
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "action": {
                 "type": "STRING",
-                "description": "One of: 'start', 'end', 'status'",
+                "description": "One of: 'start', 'end', 'status', 'sync_sheet'",
             },
             "category": {
                 "type": "STRING",
@@ -168,6 +169,9 @@ async def handle_tool_call(name: str, args: dict, store, signals) -> str:
             result = store.end_session()
             signals.session_ended.emit(result)
             return result
+        elif action == "sync_sheet":
+            signals.sheets_sync_requested.emit()
+            return "Sync to Google Sheets requested. The user will see a confirmation dialog."
         elif action == "status":
             if store.current_session:
                 s = store.current_session

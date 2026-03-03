@@ -15,6 +15,7 @@ env/
 
 # Environment / secrets
 .env
+credentials.json
 
 # IDE
 .vscode/
@@ -33,3 +34,10 @@ data/sessions/*.csv
 # PyAudio build artifacts
 portaudio/
 BOOTSTRAP_NEW_PROJECT.md
+
+# Claude Code
+.claude/
+
+# Misc / accidental files
+nul
+CHROME_EXTENSION_PORT.md

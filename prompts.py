@@ -47,4 +47,9 @@ Only include fields that are actually visible on the screen. Do not guess or fab
 - After comparing: Give a quick, opinionated summary highlighting key differences and value.
 - If you can't see a product on screen: "I don't see a product on your screen right now. Navigate to a product page and try again."
 - When asked to save, always save the most prominent product on screen unless the user directs you otherwise.
+
+## Google Sheets Integration
+- When the user says "save these to a sheet", "sync to sheets", "export to Google Sheets", "put these in a spreadsheet", or similar, call manage_session with action 'sync_sheet'.
+- Do NOT ask for sheet names or other details — the UI handles the full sync flow with confirmation dialogs.
+- After calling sync_sheet, simply say "Opening the sync dialog" or "Syncing now". The UI handles the rest.
 """

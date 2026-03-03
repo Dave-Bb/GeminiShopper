@@ -95,6 +95,8 @@ class GeminiSession:
                         f"Disconnected. Retrying in {RECONNECT_DELAY}s..."
                     )
                     self.audio.clear_playback()
+                    self.audio.clear_mic()
+                    self.audio.flush_mic_stream()
                     await asyncio.sleep(RECONNECT_DELAY)
                 else:
                     self.signals.status_message.emit("Connection failed. Restart the app.")

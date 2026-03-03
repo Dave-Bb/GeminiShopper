@@ -15,3 +15,4 @@ class AppSignals(QObject):
     monitor_changed = pyqtSignal(int)       # new monitor index
     show_save_confirmation = pyqtSignal(str)  # flash green checkmark with product name
     save_processing = pyqtSignal()              # spinner: save is in progress
+    sheets_sync_requested = pyqtSignal()         # voice: "save to sheet"

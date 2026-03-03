@@ -1,18 +1,27 @@
 """Main application window."""
 
 import asyncio
+import os
 
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QFrame,
-    QApplication,
+    QApplication, QTabWidget,
 )
 from PyQt6.QtCore import Qt
 
 from signals import AppSignals
 from store import DataStore
+from sheets_auth import SheetsAuth
+from sheets_service import SheetsService
 from ui.item_list import ItemListWidget
 from ui.session_panel import SessionPanel
 from ui.status_bar import StatusPanel
+from ui.sheets_panel import SheetsPanel
+from ui.confirm_dialog import (
+    confirm_sync, confirm_create_sheet, confirm_sign_out,
+    confirm_sync_all_no_dedup, show_sync_result, show_error,
+    ask_sheet_name,
+)
 from ui.overlay import (
     MonitorPulseOverlay, ProcessingOverlay, SaveConfirmationOverlay,
     FloatingSaveButton, LiveCaptureBorder, mss_index_to_qscreen,
@@ -27,10 +36,19 @@ QMainWindow {
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, signals: AppSignals, store: DataStore, parent=None):
+    def __init__(
+        self,
+        signals: AppSignals,
+        store: DataStore,
+        sheets_auth: SheetsAuth,
+        sheets_service: SheetsService,
+        parent=None,
+    ):
         super().__init__(parent)
         self.signals = signals
         self.store = store
+        self.sheets_auth = sheets_auth
+        self.sheets_service = sheets_service
         self._item_count = 0
         self._mss_index = 1  # current mss monitor index (1-based)
         self._gemini_session = None
@@ -85,22 +103,51 @@ class MainWindow(QMainWindow):
         divider.setStyleSheet("color: #313244;")
         main_layout.addWidget(divider)
 
-        # --- Right panel (item list + hint bar) ---
+        # --- Right panel (tabbed: items + sheets) ---
         right_panel = QWidget()
         right_panel.setStyleSheet("background-color: #1e1e2e;")
         right_layout = QVBoxLayout(right_panel)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(0)
 
+        # Tab widget
+        self.tab_widget = QTabWidget()
+        self.tab_widget.setStyleSheet("""
+            QTabWidget::pane {
+                border: none;
+                background-color: #1e1e2e;
+            }
+            QTabBar::tab {
+                background-color: #181825;
+                color: #6c7086;
+                padding: 8px 20px;
+                font-size: 13px;
+                border: none;
+                border-bottom: 2px solid transparent;
+            }
+            QTabBar::tab:selected {
+                color: #cdd6f4;
+                border-bottom: 2px solid #89b4fa;
+            }
+            QTabBar::tab:hover {
+                color: #a6adc8;
+            }
+        """)
+
         self.item_list = ItemListWidget()
-        right_layout.addWidget(self.item_list, 1)
+        self.sheets_panel = SheetsPanel(self.sheets_auth, self.sheets_service)
+
+        self.tab_widget.addTab(self.item_list, "Tracked Items")
+        self.tab_widget.addTab(self.sheets_panel, "Google Sheets")
+
+        right_layout.addWidget(self.tab_widget, 1)
 
         # Hint bar at bottom
         hint = QLabel(
             '  Say "save this" to track a product  |  '
             '"compare 1 and 2"  |  '
             '"what have I saved?"  |  '
-            '"remove item 1"'
+            '"sync to sheets"'
         )
         hint.setStyleSheet(
             "background-color: #181825; color: #6c7086; "
@@ -113,6 +160,7 @@ class MainWindow(QMainWindow):
 
     def _connect_signals(self):
         """Wire backend signals to UI updates."""
+        # Existing signals
         self.signals.item_added.connect(self._on_item_added)
         self.signals.item_removed.connect(self._on_item_removed)
         self.signals.session_started.connect(self._on_session_started)
@@ -124,6 +172,34 @@ class MainWindow(QMainWindow):
             lambda name: self._flash_save_confirmation(name)
         )
         self.signals.save_processing.connect(self._show_processing)
+
+        # Sheets voice trigger
+        self.signals.sheets_sync_requested.connect(self._on_sheets_sync_voice)
+
+        # Sheets panel signals
+        self.sheets_panel.sign_in_clicked.connect(
+            lambda: asyncio.ensure_future(self._on_sheets_sign_in())
+        )
+        self.sheets_panel.sign_out_clicked.connect(self._on_sheets_sign_out)
+        self.sheets_panel.browse_clicked.connect(
+            lambda q: asyncio.ensure_future(self._on_sheets_browse(q))
+        )
+        self.sheets_panel.use_selected_clicked.connect(
+            self._on_sheets_use_selected
+        )
+        self.sheets_panel.create_sheet_clicked.connect(
+            lambda: asyncio.ensure_future(self._on_sheets_create())
+        )
+        self.sheets_panel.sync_clicked.connect(
+            lambda: asyncio.ensure_future(self._on_sync_clicked())
+        )
+        self.sheets_panel.change_sheet_clicked.connect(
+            self._on_sheets_change
+        )
+
+    # ------------------------------------------------------------------
+    # Existing item/session handlers
+    # ------------------------------------------------------------------
 
     def _on_item_added(self, item):
         self.item_list.add_item(item)
@@ -150,7 +226,6 @@ class MainWindow(QMainWindow):
         self._item_count = 0
 
     def _on_connection_changed(self, connected: bool):
-        """Show/hide live capture border based on connection state."""
         self.status_panel.set_connected(connected)
         if connected:
             screen = self._get_tracked_screen()
@@ -159,23 +234,24 @@ class MainWindow(QMainWindow):
             self._live_border.dismiss()
 
     def _show_processing(self):
-        """Show spinning 'Processing...' overlay on the tracked monitor."""
         screen = self._get_tracked_screen()
         self._processing.show_on_screen(screen)
 
     def _flash_save_confirmation(self, product_name: str = ""):
-        """Show green checkmark overlay on the tracked monitor."""
         self._processing.dismiss()
         screen = self._get_tracked_screen()
         self._save_confirm.flash_on_screen(screen, product_name)
 
     def _on_monitor_changed(self, mss_index: int):
-        """Handle monitor selection — match mss monitor to QScreen by geometry."""
         self._mss_index = mss_index
         screen = self._get_tracked_screen()
         self._monitor_pulse.flash_on_monitor(screen)
         self._floating_save.place_on_screen(screen)
         self._live_border.show_on_screen(screen)
+
+    # ------------------------------------------------------------------
+    # Session / save wiring (existing)
+    # ------------------------------------------------------------------
 
     def connect_session(self, gemini_session):
         """Wire UI buttons to the Gemini session controls."""
@@ -212,7 +288,6 @@ class MainWindow(QMainWindow):
         )
 
     def _toggle_screen_pause(self, gemini_session):
-        """Toggle screen capture pause and show/hide live border."""
         paused = gemini_session.screen.toggle_pause()
         self.status_panel.set_screen_paused(paused)
         if paused:
@@ -222,13 +297,11 @@ class MainWindow(QMainWindow):
             self._live_border.show_on_screen(screen)
 
     def _switch_monitor(self, gemini_session, mss_index: int):
-        """Switch screen capture to a different monitor."""
         gemini_session.screen.set_monitor(mss_index)
         self._on_monitor_changed(mss_index)
         self.signals.status_message.emit(f"Switched to Monitor {mss_index}")
 
     def _on_save_clicked(self):
-        """Handle Save Product button click — schedule async save request."""
         if self._gemini_session:
             self._show_processing()
             asyncio.ensure_future(self._gemini_session.request_save())
@@ -242,3 +315,181 @@ class MainWindow(QMainWindow):
         result = self.store.end_session()
         self.signals.session_ended.emit(result)
         self.signals.status_message.emit(result)
+
+    # ------------------------------------------------------------------
+    # Google Sheets handlers
+    # ------------------------------------------------------------------
+
+    async def _on_sheets_sign_in(self):
+        """Trigger OAuth flow — opens browser."""
+        if not os.path.exists("credentials.json"):
+            show_error(
+                self,
+                "Setup Required",
+                "credentials.json not found.\n\n"
+                "To use Google Sheets sync, you need to:\n"
+                "1. Create a Google Cloud project\n"
+                "2. Enable Sheets & Drive APIs\n"
+                "3. Create an OAuth Client ID (Desktop)\n"
+                "4. Download credentials.json to the project folder",
+            )
+            return
+
+        self.sheets_panel.set_auth_loading(True)
+        self.signals.status_message.emit(
+            "Opening browser for Google sign-in..."
+        )
+
+        success = await self.sheets_auth.authenticate_interactive()
+
+        self.sheets_panel.set_auth_loading(False)
+
+        if success:
+            try:
+                email = await self.sheets_service.fetch_user_email()
+                self.signals.status_message.emit(f"Signed in as {email}")
+            except Exception:
+                self.signals.status_message.emit("Signed in to Google")
+            # Auto-browse sheets after sign-in
+            self.sheets_panel.update_state()
+            await self._on_sheets_browse("")
+        else:
+            self.sheets_panel.show_auth_error(
+                "Sign-in was cancelled or failed. Please try again."
+            )
+            self.signals.status_message.emit("Google sign-in failed")
+
+    def _on_sheets_sign_out(self):
+        """Sign out of Google after confirmation."""
+        if not confirm_sign_out(self):
+            return
+        self.sheets_auth.sign_out()
+        self.sheets_service.reset()
+        self.sheets_panel.update_state()
+        self.signals.status_message.emit("Signed out of Google")
+
+    async def _on_sheets_browse(self, query: str):
+        """Search/browse the user's Google Sheets."""
+        try:
+            sheets = await self.sheets_service.browse_sheets(query)
+            self.sheets_panel.populate_sheet_list(sheets)
+        except Exception as e:
+            show_error(self, "Browse Failed", f"Could not list sheets:\n{e}")
+
+    def _on_sheets_use_selected(self):
+        """Select the highlighted sheet for syncing."""
+        sheet = self.sheets_panel.get_selected_sheet()
+        if sheet:
+            self.sheets_service.select_sheet(sheet)
+            self.sheets_panel.update_state()
+            self.signals.status_message.emit(
+                f'Sheet selected: "{sheet.title}"'
+            )
+
+    async def _on_sheets_create(self):
+        """Create a new Google Sheet after asking for a name."""
+        name = ask_sheet_name(self)
+        if not name:
+            return
+        if not confirm_create_sheet(self, name):
+            return
+
+        try:
+            self.signals.status_message.emit("Creating sheet...")
+            sheet = await self.sheets_service.create_sheet(name)
+            self.sheets_panel.update_state()
+            self.signals.status_message.emit(
+                f'Created sheet: "{sheet.title}"'
+            )
+        except Exception as e:
+            show_error(self, "Create Failed", f"Could not create sheet:\n{e}")
+
+    def _on_sheets_change(self):
+        """Go back to sheet selection (State 1)."""
+        self.sheets_service.select_sheet(None)
+        self.sheets_panel.update_state()
+        asyncio.ensure_future(self._on_sheets_browse(""))
+
+    async def _on_sync_clicked(self):
+        """Full sync flow: read sheet -> dedup with Gemini -> confirm -> write."""
+        if not self.store.current_session or not self.store.current_session.items:
+            show_error(
+                self, "Nothing to Sync",
+                "No items in the current session.\n"
+                "Save some products first, then sync."
+            )
+            return
+
+        items = self.store.current_session.items
+        sheet = self.sheets_service.current_sheet
+
+        # Step 1: Read existing data
+        self.sheets_panel.show_sync_progress("Reading existing sheet data...")
+        try:
+            existing = await self.sheets_service.read_existing_items()
+        except Exception as e:
+            self.sheets_panel.show_sync_complete("Sync failed")
+            show_error(
+                self, "Read Failed",
+                f"Could not read the sheet:\n{e}"
+            )
+            return
+
+        # Step 2: Deduplicate with Gemini
+        self.sheets_panel.show_sync_progress(
+            "Checking for duplicates with Gemini..."
+        )
+        try:
+            new_ids = await self.sheets_service.deduplicate(items, existing)
+        except Exception:
+            self.sheets_panel.show_sync_complete("Dedup failed")
+            if confirm_sync_all_no_dedup(self):
+                new_ids = [item.id for item in items]
+            else:
+                return
+
+        dup_count = len(items) - len(new_ids)
+
+        # Step 3: Confirm with user
+        if not new_ids:
+            self.sheets_panel.show_sync_complete(
+                "All items already exist in the sheet."
+            )
+            show_sync_result(self, 0, sheet.title)
+            return
+
+        if not confirm_sync(
+            self, len(items), sheet.title, len(new_ids), dup_count
+        ):
+            self.sheets_panel.show_sync_complete("Sync cancelled")
+            return
+
+        # Step 4: Write to sheet
+        self.sheets_panel.show_sync_progress("Syncing items to sheet...")
+        try:
+            rows = await self.sheets_service.sync_items(items, new_ids)
+            self.sheets_panel.show_sync_complete(
+                f"Synced {rows} item(s) successfully"
+            )
+            show_sync_result(self, rows, sheet.title)
+        except Exception as e:
+            self.sheets_panel.show_sync_complete("Sync failed")
+            show_error(self, "Sync Failed", f"Could not write to sheet:\n{e}")
+
+    def _on_sheets_sync_voice(self):
+        """Handle voice command 'sync to sheet' — switch tab and start sync."""
+        self.tab_widget.setCurrentIndex(1)  # Switch to Sheets tab
+
+        if not self.sheets_auth.is_authenticated:
+            self.signals.status_message.emit(
+                "Please sign in to Google first (see Sheets tab)"
+            )
+            return
+
+        if not self.sheets_service.current_sheet:
+            self.signals.status_message.emit(
+                "Please select a sheet first (see Sheets tab)"
+            )
+            return
+
+        asyncio.ensure_future(self._on_sync_clicked())
