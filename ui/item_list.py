@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea, QFrame,
 )
 from PyQt6.QtCore import Qt
+from ui.styles import COLORS
 
 
 class ItemCard(QFrame):
@@ -14,13 +15,18 @@ class ItemCard(QFrame):
         super().__init__(parent)
         self.item = item
         self.setObjectName("itemCard")
-        self.setStyleSheet("""
-            QFrame#itemCard {
-                background-color: #2a2a3a;
+        self.setStyleSheet(f"""
+            QFrame#itemCard {{
+                background-color: {COLORS['surface0']};
+                border: 1px solid {COLORS['surface1']};
                 border-radius: 8px;
-                padding: 10px;
-                margin: 2px 4px;
-            }
+                padding: 12px;
+                margin: 4px;
+            }}
+            QFrame#itemCard:hover {{
+                background-color: {COLORS['surface1']};
+                border-color: {COLORS['surface2']};
+            }}
         """)
         self._build_ui()
 
@@ -32,11 +38,11 @@ class ItemCard(QFrame):
         # Top row: number + name
         top = QHBoxLayout()
         num_label = QLabel(f"#{self.item.id}")
-        num_label.setStyleSheet("color: #89b4fa; font-weight: bold; font-size: 13px;")
+        num_label.setStyleSheet(f"color: {COLORS['blue']}; font-weight: 600; font-size: 13px;")
         num_label.setFixedWidth(28)
 
         name_label = QLabel(self.item.name)
-        name_label.setStyleSheet("color: #cdd6f4; font-weight: bold; font-size: 14px;")
+        name_label.setStyleSheet(f"color: {COLORS['text']}; font-weight: 600; font-size: 14px;")
         name_label.setWordWrap(True)
 
         top.addWidget(num_label)
@@ -46,10 +52,10 @@ class ItemCard(QFrame):
         # Price + site row
         info = QHBoxLayout()
         price_label = QLabel(self.item.price)
-        price_label.setStyleSheet("color: #a6e3a1; font-size: 15px; font-weight: bold;")
+        price_label.setStyleSheet(f"color: {COLORS['green']}; font-size: 16px; font-weight: 600;")
 
         site_label = QLabel(self.item.site or "")
-        site_label.setStyleSheet("color: #6c7086; font-size: 11px;")
+        site_label.setStyleSheet(f"color: {COLORS['overlay0']}; font-size: 11px;")
         site_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         info.addWidget(price_label)
@@ -63,7 +69,7 @@ class ItemCard(QFrame):
             detail_parts = [f"{k}: {v}" for k, v in details.items()]
             detail_text = " | ".join(detail_parts[:4])  # Show up to 4 details
             detail_label = QLabel(detail_text)
-            detail_label.setStyleSheet("color: #9399b2; font-size: 11px;")
+            detail_label.setStyleSheet(f"color: {COLORS['overlay2']}; font-size: 11px;")
             detail_label.setWordWrap(True)
             layout.addWidget(detail_label)
 
@@ -83,23 +89,14 @@ class ItemListWidget(QWidget):
         # Header
         header = QLabel("Tracked Items")
         header.setStyleSheet(
-            "color: #cdd6f4; font-size: 16px; font-weight: bold; padding: 8px 12px;"
+            f"color: {COLORS['text']}; font-size: 16px; font-weight: 600; padding: 8px 12px;"
         )
         outer.addWidget(header)
 
-        # Scroll area
+        # Scroll area (uses global stylesheet)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setStyleSheet("""
-            QScrollArea { border: none; background-color: #1e1e2e; }
-            QScrollBar:vertical {
-                background: #1e1e2e; width: 8px;
-            }
-            QScrollBar::handle:vertical {
-                background: #45475a; border-radius: 4px; min-height: 20px;
-            }
-        """)
 
         self._container = QWidget()
         self._layout = QVBoxLayout(self._container)
@@ -112,7 +109,7 @@ class ItemListWidget(QWidget):
 
         # Empty state
         self._empty_label = QLabel("No items yet.\nSay \"save this\" while viewing a product.")
-        self._empty_label.setStyleSheet("color: #6c7086; font-size: 12px; padding: 20px;")
+        self._empty_label.setStyleSheet(f"color: {COLORS['overlay0']}; font-size: 12px; padding: 20px;")
         self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._layout.insertWidget(0, self._empty_label)
 

@@ -8,6 +8,11 @@ dist/
 build/
 *.egg
 
+# PyInstaller artifacts
+*.spec.bak
+*.manifest
+*.exe.log
+
 # Virtual environment
 venv/
 .venv/

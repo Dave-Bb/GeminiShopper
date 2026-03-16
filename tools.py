@@ -1,5 +1,7 @@
 """Gemini tool definitions and handler."""
 
+import asyncio
+
 # --- Tool Definitions for Gemini Live API ---
 # No hard tool limit: 128 (Vertex AI) / 512 (AI Studio). Recommended 10-20 for quality.
 
@@ -135,16 +137,88 @@ REMOVE_ITEM_TOOL = {
     },
 }
 
+RESEARCH_PRODUCT_TOOL = {
+    "name": "research_product",
+    "description": (
+        "Research a product across the web. Searches multiple retailers for prices, "
+        "finds deals and coupons, and checks reviews. Results appear in the Research tab. "
+        "Call this when the user says 'research this', 'find this cheaper', 'compare prices', "
+        "'where else can I buy this', 'are there deals on this', 'find me a good phone under $800'."
+    ),
+    "parameters": {
+        "type": "OBJECT",
+        "properties": {
+            "query": {
+                "type": "STRING",
+                "description": "Search query describing what to research (e.g. 'iPhone 16 Pro price comparison')",
+            },
+            "product_name": {
+                "type": "STRING",
+                "description": "Specific product name if researching a product visible on screen",
+            },
+            "max_price": {
+                "type": "STRING",
+                "description": "Maximum price budget if the user specified one (e.g. '$800')",
+            },
+        },
+        "required": ["query"],
+    },
+}
+
+FIND_ALTERNATIVES_TOOL = {
+    "name": "find_alternatives",
+    "description": (
+        "Find alternative products similar to one the user is looking at. "
+        "Call when the user says 'find alternatives', 'what else is like this', "
+        "'show me similar products', 'anything comparable to this'."
+    ),
+    "parameters": {
+        "type": "OBJECT",
+        "properties": {
+            "product_name": {
+                "type": "STRING",
+                "description": "The product to find alternatives for",
+            },
+            "category": {
+                "type": "STRING",
+                "description": "Product category (e.g. 'smartphones', 'laptops', 'headphones')",
+            },
+            "budget": {
+                "type": "STRING",
+                "description": "Budget range if specified (e.g. '$500-$800')",
+            },
+        },
+        "required": ["product_name"],
+    },
+}
+
+GET_RESEARCH_RESULTS_TOOL = {
+    "name": "get_research_results",
+    "description": (
+        "Get the results of the most recent product research. "
+        "Call when the user asks 'what did you find?', 'show research results', "
+        "'what were those prices?', or refers back to a previous research query."
+    ),
+    "parameters": {
+        "type": "OBJECT",
+        "properties": {},
+        "required": [],
+    },
+}
+
 ALL_TOOLS = [{"function_declarations": [
     SAVE_ITEM_TOOL,
     MANAGE_SESSION_TOOL,
     LIST_ITEMS_TOOL,
     COMPARE_ITEMS_TOOL,
     REMOVE_ITEM_TOOL,
+    RESEARCH_PRODUCT_TOOL,
+    FIND_ALTERNATIVES_TOOL,
+    GET_RESEARCH_RESULTS_TOOL,
 ]}]
 
 
-async def handle_tool_call(name: str, args: dict, store, signals) -> str:
+async def handle_tool_call(name: str, args: dict, store, signals, adk_bridge=None) -> str:
     """Dispatch a tool call to the appropriate store method."""
     if name == "save_item":
         signals.save_processing.emit()
@@ -192,5 +266,45 @@ async def handle_tool_call(name: str, args: dict, store, signals) -> str:
         if removed_id is not None:
             signals.item_removed.emit(removed_id)
         return result
+
+    elif name == "research_product":
+        query = args.get("query", "")
+        product_name = args.get("product_name", "")
+        max_price = args.get("max_price", "")
+        signals.research_started.emit(query)
+
+        if adk_bridge:
+            asyncio.create_task(adk_bridge.research(query, {
+                "name": product_name,
+                "max_price": max_price,
+                "type": "price_comparison",
+            }))
+            return f"Researching '{query}'. Results will appear in the Research tab shortly."
+        return "Research is not available right now."
+
+    elif name == "find_alternatives":
+        product_name = args.get("product_name", "")
+        category = args.get("category", "")
+        budget = args.get("budget", "")
+        query = f"alternatives to {product_name}"
+        if category:
+            query += f" {category}"
+        if budget:
+            query += f" under {budget}"
+        signals.research_started.emit(query)
+
+        if adk_bridge:
+            asyncio.create_task(adk_bridge.research(query, {
+                "name": product_name,
+                "type": "alternatives",
+                "max_price": budget,
+            }))
+            return f"Finding alternatives to '{product_name}'. Check the Research tab."
+        return "Research is not available right now."
+
+    elif name == "get_research_results":
+        if adk_bridge:
+            return adk_bridge.get_last_results_summary()
+        return "No research results available."
 
     return "Unknown tool"

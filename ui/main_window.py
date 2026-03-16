@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
     QApplication, QTabWidget,
 )
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QAction
 
 from signals import AppSignals
 from store import DataStore
@@ -17,6 +18,8 @@ from ui.item_list import ItemListWidget
 from ui.session_panel import SessionPanel
 from ui.status_bar import StatusPanel
 from ui.sheets_panel import SheetsPanel
+from ui.research_panel import ResearchPanel
+from ui.settings_dialog import SettingsDialog
 from ui.confirm_dialog import (
     confirm_sync, confirm_create_sheet, confirm_sign_out,
     confirm_sync_all_no_dedup, show_sync_result, show_error,
@@ -26,13 +29,7 @@ from ui.overlay import (
     MonitorPulseOverlay, ProcessingOverlay, SaveConfirmationOverlay,
     FloatingSaveButton, LiveCaptureBorder, mss_index_to_qscreen,
 )
-
-
-DARK_STYLESHEET = """
-QMainWindow {
-    background-color: #1e1e2e;
-}
-"""
+from ui.styles import MAIN_STYLESHEET, COLORS
 
 
 class MainWindow(QMainWindow):
@@ -56,7 +53,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("GeminiShop - AI Shopping Tracker")
         self.setMinimumSize(900, 600)
         self.resize(1000, 650)
-        self.setStyleSheet(DARK_STYLESHEET)
+        self.setStyleSheet(MAIN_STYLESHEET)
 
         # Overlays (created once, reused)
         self._monitor_pulse = MonitorPulseOverlay()
@@ -65,12 +62,32 @@ class MainWindow(QMainWindow):
         self._floating_save = FloatingSaveButton()
         self._live_border = LiveCaptureBorder()
 
+        self._build_menu_bar()
         self._build_ui()
         self._connect_signals()
 
     def _get_tracked_screen(self):
         """Get the QScreen for the current mss monitor by matching geometry."""
         return mss_index_to_qscreen(self._mss_index)
+
+    def _build_menu_bar(self):
+        """Create the application menu bar."""
+        menubar = self.menuBar()
+
+        # File menu
+        file_menu = menubar.addMenu("&File")
+
+        settings_action = QAction("&Settings", self)
+        settings_action.setShortcut("Ctrl+,")
+        settings_action.triggered.connect(self._show_settings)
+        file_menu.addAction(settings_action)
+
+        file_menu.addSeparator()
+
+        exit_action = QAction("E&xit", self)
+        exit_action.setShortcut("Ctrl+Q")
+        exit_action.triggered.connect(self.close)
+        file_menu.addAction(exit_action)
 
     def _build_ui(self):
         central = QWidget()
@@ -83,7 +100,7 @@ class MainWindow(QMainWindow):
         # --- Left panel (session + status) ---
         left_panel = QWidget()
         left_panel.setFixedWidth(220)
-        left_panel.setStyleSheet("background-color: #181825;")
+        left_panel.setStyleSheet(f"background-color: {COLORS['mantle']};")
         left_layout = QVBoxLayout(left_panel)
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(0)
@@ -100,45 +117,27 @@ class MainWindow(QMainWindow):
         # --- Divider ---
         divider = QFrame()
         divider.setFrameShape(QFrame.Shape.VLine)
-        divider.setStyleSheet("color: #313244;")
+        divider.setStyleSheet(f"color: {COLORS['surface0']};")
         main_layout.addWidget(divider)
 
         # --- Right panel (tabbed: items + sheets) ---
         right_panel = QWidget()
-        right_panel.setStyleSheet("background-color: #1e1e2e;")
+        right_panel.setStyleSheet(f"background-color: {COLORS['base']};")
         right_layout = QVBoxLayout(right_panel)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(0)
 
-        # Tab widget
+        # Tab widget (uses global stylesheet)
         self.tab_widget = QTabWidget()
-        self.tab_widget.setStyleSheet("""
-            QTabWidget::pane {
-                border: none;
-                background-color: #1e1e2e;
-            }
-            QTabBar::tab {
-                background-color: #181825;
-                color: #6c7086;
-                padding: 8px 20px;
-                font-size: 13px;
-                border: none;
-                border-bottom: 2px solid transparent;
-            }
-            QTabBar::tab:selected {
-                color: #cdd6f4;
-                border-bottom: 2px solid #89b4fa;
-            }
-            QTabBar::tab:hover {
-                color: #a6adc8;
-            }
-        """)
 
         self.item_list = ItemListWidget()
         self.sheets_panel = SheetsPanel(self.sheets_auth, self.sheets_service)
 
+        self.research_panel = ResearchPanel()
+
         self.tab_widget.addTab(self.item_list, "Tracked Items")
         self.tab_widget.addTab(self.sheets_panel, "Google Sheets")
+        self.tab_widget.addTab(self.research_panel, "Research")
 
         right_layout.addWidget(self.tab_widget, 1)
 
@@ -146,12 +145,12 @@ class MainWindow(QMainWindow):
         hint = QLabel(
             '  Say "save this" to track a product  |  '
             '"compare 1 and 2"  |  '
-            '"what have I saved?"  |  '
+            '"research this"  |  '
             '"sync to sheets"'
         )
         hint.setStyleSheet(
-            "background-color: #181825; color: #6c7086; "
-            "font-size: 11px; padding: 8px 12px;"
+            f"background-color: {COLORS['mantle']}; color: {COLORS['overlay0']}; "
+            "font-size: 11px; padding: 8px 12px; border-top: 1px solid " + COLORS['surface0'] + ";"
         )
         hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         right_layout.addWidget(hint)
@@ -172,6 +171,11 @@ class MainWindow(QMainWindow):
             lambda name: self._flash_save_confirmation(name)
         )
         self.signals.save_processing.connect(self._show_processing)
+
+        # Research signals
+        self.signals.research_started.connect(self._on_research_started)
+        self.signals.research_complete.connect(self._on_research_complete)
+        self.signals.research_error.connect(self._on_research_error)
 
         # Sheets voice trigger
         self.signals.sheets_sync_requested.connect(self._on_sheets_sync_voice)
@@ -250,6 +254,23 @@ class MainWindow(QMainWindow):
         self._live_border.show_on_screen(screen)
 
     # ------------------------------------------------------------------
+    # Research handlers
+    # ------------------------------------------------------------------
+
+    def _on_research_started(self, query: str):
+        """Switch to Research tab and show loading state."""
+        self.tab_widget.setCurrentIndex(2)
+        self.research_panel.show_loading(query)
+
+    def _on_research_complete(self, results):
+        """Display research results in the Research tab."""
+        self.research_panel.show_results(results)
+
+    def _on_research_error(self, error_message: str):
+        """Show error in the Research tab."""
+        self.research_panel.show_error(error_message)
+
+    # ------------------------------------------------------------------
     # Session / save wiring (existing)
     # ------------------------------------------------------------------
 
@@ -283,6 +304,29 @@ class MainWindow(QMainWindow):
         self.session_panel.new_session_requested.connect(
             lambda cat, name: self._start_session_from_ui(cat, name)
         )
+
+    def _show_settings(self):
+        """Show the settings dialog."""
+        dialog = SettingsDialog(self)
+        dialog.api_key_changed.connect(self._on_api_key_changed)
+        dialog.exec()
+
+    def _on_api_key_changed(self, new_api_key: str):
+        """Handle API key change - update session and reconnect."""
+        if self._gemini_session:
+            try:
+                self._gemini_session.update_api_key(new_api_key)
+                # Also update ADK bridge if it exists
+                if self._gemini_session.adk_bridge:
+                    self._gemini_session.adk_bridge.update_api_key(new_api_key)
+                self.signals.status_message.emit("API key updated - reconnecting...")
+            except Exception as e:
+                show_error(
+                    self,
+                    "API Key Update Failed",
+                    f"Failed to update API key: {e}\n\n"
+                    "The application will continue with the previous key."
+                )
         self.session_panel.end_session_requested.connect(
             lambda: self._end_session_from_ui()
         )

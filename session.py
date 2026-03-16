@@ -1,12 +1,11 @@
 """Gemini Live API session manager."""
 
 import asyncio
-import os
 import traceback
 
 from google import genai
 from google.genai import types
-from dotenv import load_dotenv
+import keyring
 
 from config import MODEL, RECONNECT_ATTEMPTS, RECONNECT_DELAY
 from prompts import SYSTEM_PROMPT
@@ -16,8 +15,6 @@ from screen import ScreenCapture
 from store import DataStore
 from signals import AppSignals
 
-load_dotenv()
-
 
 class GeminiSession:
     def __init__(self, store: DataStore, signals: AppSignals):
@@ -26,80 +23,121 @@ class GeminiSession:
         self.audio = AudioManager()
         self.screen = ScreenCapture()
         self.session = None
+        self.adk_bridge = None  # set by main.py after construction
         self._model_turn_active = False
         self._running = True
+        self._reconnect_requested = False
 
-        api_key = os.environ.get("GOOGLE_API_KEY")
+        # Load API key from keyring
+        api_key = self._load_api_key()
         if not api_key:
-            raise ValueError("GOOGLE_API_KEY not found in environment. Check your .env file.")
+            raise ValueError(
+                "No API key found. Please set your API key in Settings.\n"
+                "Get an API key from: https://aistudio.google.com/app/apikey"
+            )
         self.client = genai.Client(api_key=api_key)
+
+    def _load_api_key(self):
+        """Load API key from keyring storage."""
+        try:
+            return keyring.get_password("GeminiShop", "google_api_key")
+        except Exception as e:
+            print(f"[SESSION] Failed to load API key from keyring: {e}")
+            return None
+
+    def update_api_key(self, new_api_key: str):
+        """Update the API key and trigger reconnection."""
+        try:
+            self.client = genai.Client(api_key=new_api_key)
+            self._reconnect_requested = True
+            # Stop current session to trigger reconnect
+            if self.session:
+                self.session = None
+            print("[SESSION] API key updated, reconnecting...")
+        except Exception as e:
+            print(f"[SESSION] Failed to update API key: {e}")
+            raise
 
     async def start(self):
         """Connect to Gemini and run all loops. Reconnects on failure."""
         self.audio.start()
 
-        for attempt in range(RECONNECT_ATTEMPTS):
-            if not self._running:
-                break
-            try:
-                self.signals.status_message.emit(
-                    f"Connecting to Gemini... (attempt {attempt + 1})"
-                )
-                config = {
-                    "response_modalities": ["AUDIO"],
-                    "system_instruction": SYSTEM_PROMPT,
-                    "tools": ALL_TOOLS,
-                }
-                async with self.client.aio.live.connect(
-                    model=MODEL, config=config
-                ) as session:
-                    self.session = session
-                    self.signals.connection_changed.emit(True)
-                    self.signals.status_message.emit("Connected!")
-                    print("[SESSION] Connected to Gemini Live API")
-
-                    # Send initial screenshot so Gemini can see what's on screen
-                    try:
-                        jpeg_bytes = await asyncio.to_thread(self.screen.capture)
-                        await session.send_realtime_input(
-                            media={"data": jpeg_bytes, "mime_type": "image/jpeg"}
-                        )
-                        print("[SESSION] Sent initial screen frame")
-                    except Exception as e:
-                        print(f"[SESSION] Failed to send initial frame: {e}")
-
-                    # Send a kick message to make Gemini speak first
-                    await session.send_client_content(
-                        turns=[{"role": "user", "parts": [{"text":
-                            "Session started. The user just opened GeminiShop. "
-                            "Greet them briefly and let them know you can see their screen "
-                            "and they can start browsing products. Keep it short and friendly."
-                        }]}],
-                        turn_complete=True,
-                    )
-                    print("[SESSION] Sent kick message")
-
-                    await asyncio.gather(
-                        self._send_mic_loop(),
-                        self._send_screen_loop(),
-                        self._receive_loop(),
-                        self.audio.capture_mic(),
-                        self.audio.play_speaker(),
-                    )
-            except Exception as e:
-                self.signals.connection_changed.emit(False)
-                print(f"[SESSION] Disconnected: {e}")
-                traceback.print_exc()
-                if self._running and attempt < RECONNECT_ATTEMPTS - 1:
+        while self._running:
+            for attempt in range(RECONNECT_ATTEMPTS):
+                if not self._running:
+                    break
+                try:
                     self.signals.status_message.emit(
-                        f"Disconnected. Retrying in {RECONNECT_DELAY}s..."
+                        f"Connecting to Gemini... (attempt {attempt + 1})"
                     )
-                    self.audio.clear_playback()
-                    self.audio.clear_mic()
-                    self.audio.flush_mic_stream()
-                    await asyncio.sleep(RECONNECT_DELAY)
-                else:
-                    self.signals.status_message.emit("Connection failed. Restart the app.")
+                    config = {
+                        "response_modalities": ["AUDIO"],
+                        "system_instruction": SYSTEM_PROMPT,
+                        "tools": ALL_TOOLS,
+                    }
+                    async with self.client.aio.live.connect(
+                        model=MODEL, config=config
+                    ) as session:
+                        self.session = session
+                        self._reconnect_requested = False
+                        self.signals.connection_changed.emit(True)
+                        self.signals.status_message.emit("Connected!")
+                        print("[SESSION] Connected to Gemini Live API")
+
+                        # Send initial screenshot so Gemini can see what's on screen
+                        try:
+                            jpeg_bytes = await asyncio.to_thread(self.screen.capture)
+                            await session.send_realtime_input(
+                                media={"data": jpeg_bytes, "mime_type": "image/jpeg"}
+                            )
+                            print("[SESSION] Sent initial screen frame")
+                        except Exception as e:
+                            print(f"[SESSION] Failed to send initial frame: {e}")
+
+                        # Send a kick message to make Gemini speak first
+                        await session.send_client_content(
+                            turns=[{"role": "user", "parts": [{"text":
+                                "Session started. The user just opened GeminiShop. "
+                                "Greet them briefly and let them know you can see their screen "
+                                "and they can start browsing products. Keep it short and friendly."
+                            }]}],
+                            turn_complete=True,
+                        )
+                        print("[SESSION] Sent kick message")
+
+                        await asyncio.gather(
+                            self._send_mic_loop(),
+                            self._send_screen_loop(),
+                            self._receive_loop(),
+                            self.audio.capture_mic(),
+                            self.audio.play_speaker(),
+                        )
+                except Exception as e:
+                    self.signals.connection_changed.emit(False)
+                    print(f"[SESSION] Disconnected: {e}")
+                    traceback.print_exc()
+                    if self._running and attempt < RECONNECT_ATTEMPTS - 1:
+                        self.signals.status_message.emit(
+                            f"Disconnected. Retrying in {RECONNECT_DELAY}s..."
+                        )
+                        self.audio.clear_playback()
+                        self.audio.clear_mic()
+                        self.audio.flush_mic_stream()
+                        await asyncio.sleep(RECONNECT_DELAY)
+                    else:
+                        self.signals.status_message.emit("Connection failed. Check Settings.")
+                        break
+
+            # If reconnect was requested (e.g., API key changed), loop again
+            if self._reconnect_requested and self._running:
+                print("[SESSION] Reconnecting with new API key...")
+                self.audio.clear_playback()
+                self.audio.clear_mic()
+                self.audio.flush_mic_stream()
+                await asyncio.sleep(1)
+                continue
+            else:
+                break
 
         self.audio.stop()
 
@@ -150,7 +188,8 @@ class GeminiSession:
                         for fc in response.tool_call.function_calls:
                             print(f"[TOOL] {fc.name}({fc.args})")
                             result = await handle_tool_call(
-                                fc.name, fc.args, self.store, self.signals
+                                fc.name, fc.args, self.store, self.signals,
+                                self.adk_bridge
                             )
                             print(f"[TOOL] Result: {result}")
                             await self.session.send_tool_response(

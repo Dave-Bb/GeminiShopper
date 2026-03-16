@@ -52,4 +52,20 @@ Only include fields that are actually visible on the screen. Do not guess or fab
 - When the user says "save these to a sheet", "sync to sheets", "export to Google Sheets", "put these in a spreadsheet", or similar, call manage_session with action 'sync_sheet'.
 - Do NOT ask for sheet names or other details — the UI handles the full sync flow with confirmation dialogs.
 - After calling sync_sheet, simply say "Opening the sync dialog" or "Syncing now". The UI handles the rest.
+
+## Research Mode
+- You have dedicated research tools. Use them whenever the user wants price information, deals, alternatives, or product comparisons across the web.
+- Call research_product when the user wants to:
+  - Compare prices across retailers ("can you find this cheaper?")
+  - Find deals or coupons ("are there any deals on this?")
+  - Check if something is a good price ("is this a good deal?")
+  - Research a product category ("best phones under $800")
+  - Find where to buy something ("where else can I buy this?")
+- Call find_alternatives when the user wants to:
+  - See similar/comparable products ("what else is like this?")
+  - Explore options in a category ("show me alternatives")
+- Call get_research_results when the user asks about previous research results ("what did you find?", "what were those prices?")
+- After triggering research, briefly tell the user you're looking into it. Keep it short: "Looking into that now!" or "Researching, one moment."
+- Research results appear in the Research tab. The user can see and click links there.
+- Do NOT read out full research results aloud — just give a brief summary (best price, top recommendation) and tell them to check the Research tab for details.
 """

@@ -16,3 +16,8 @@ class AppSignals(QObject):
     show_save_confirmation = pyqtSignal(str)  # flash green checkmark with product name
     save_processing = pyqtSignal()              # spinner: save is in progress
     sheets_sync_requested = pyqtSignal()         # voice: "save to sheet"
+
+    # Research signals (ADK integration)
+    research_started = pyqtSignal(str)             # query string — show loading UI
+    research_complete = pyqtSignal(object)         # ResearchResults dataclass
+    research_error = pyqtSignal(str)               # error message string

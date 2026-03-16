@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, pyqtSignal
 
 from config import CATEGORIES
+from ui.styles import COLORS
 
 
 class SessionPanel(QWidget):
@@ -28,79 +29,54 @@ class SessionPanel(QWidget):
 
         # Title
         title = QLabel("Session")
-        title.setStyleSheet("color: #cdd6f4; font-size: 16px; font-weight: bold;")
+        title.setStyleSheet(f"color: {COLORS['text']}; font-size: 16px; font-weight: 600;")
         layout.addWidget(title)
 
         # Monitor selector
         mon_label = QLabel("Monitor")
-        mon_label.setStyleSheet("color: #a6adc8; font-size: 11px;")
+        mon_label.setStyleSheet(f"color: {COLORS['subtext0']}; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.5px;")
         layout.addWidget(mon_label)
 
         self.monitor_combo = QComboBox()
         self._populate_monitors()
-        self.monitor_combo.setStyleSheet("""
-            QComboBox {
-                background-color: #313244; color: #cdd6f4;
-                border: 1px solid #45475a; border-radius: 6px;
-                padding: 6px 10px; font-size: 12px;
-            }
-            QComboBox::drop-down { border: none; }
-            QComboBox QAbstractItemView {
-                background-color: #313244; color: #cdd6f4;
-                selection-background-color: #45475a;
-            }
-        """)
         self.monitor_combo.currentIndexChanged.connect(self._on_monitor_changed)
         layout.addWidget(self.monitor_combo)
 
         # Category dropdown
         cat_label = QLabel("Category")
-        cat_label.setStyleSheet("color: #a6adc8; font-size: 11px;")
+        cat_label.setStyleSheet(f"color: {COLORS['subtext0']}; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.5px;")
         layout.addWidget(cat_label)
 
         self.category_combo = QComboBox()
         for cat in CATEGORIES:
             self.category_combo.addItem(cat.capitalize(), cat)
-        self.category_combo.setStyleSheet("""
-            QComboBox {
-                background-color: #313244; color: #cdd6f4;
-                border: 1px solid #45475a; border-radius: 6px;
-                padding: 6px 10px; font-size: 13px;
-            }
-            QComboBox::drop-down { border: none; }
-            QComboBox QAbstractItemView {
-                background-color: #313244; color: #cdd6f4;
-                selection-background-color: #45475a;
-            }
-        """)
         layout.addWidget(self.category_combo)
 
         # Session name input
         name_label = QLabel("Session Name (optional)")
-        name_label.setStyleSheet("color: #a6adc8; font-size: 11px;")
+        name_label.setStyleSheet(f"color: {COLORS['subtext0']}; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.5px;")
         layout.addWidget(name_label)
 
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("e.g. Birthday telescope hunt")
-        self.name_input.setStyleSheet("""
-            QLineEdit {
-                background-color: #313244; color: #cdd6f4;
-                border: 1px solid #45475a; border-radius: 6px;
-                padding: 6px 10px; font-size: 12px;
-            }
-            QLineEdit::placeholder { color: #6c7086; }
-        """)
         layout.addWidget(self.name_input)
 
         # New Session button
         self.new_btn = QPushButton("New Session")
-        self.new_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #89b4fa; color: #1e1e2e;
-                border: none; border-radius: 6px;
-                padding: 8px; font-weight: bold; font-size: 13px;
-            }
-            QPushButton:hover { background-color: #b4d0fb; }
+        self.new_btn.setObjectName("primaryButton")
+        self.new_btn.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {COLORS['blue']};
+                color: #000000;
+                border: none;
+                border-radius: 6px;
+                padding: 10px 12px;
+                font-weight: 600;
+                font-size: 13px;
+            }}
+            QPushButton:hover {{
+                background-color: {COLORS['lavender']};
+            }}
         """)
         self.new_btn.clicked.connect(self._on_new_session)
         layout.addWidget(self.new_btn)
@@ -108,27 +84,18 @@ class SessionPanel(QWidget):
         # End Session button
         self.end_btn = QPushButton("End Session")
         self.end_btn.setEnabled(False)
-        self.end_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #313244; color: #cdd6f4;
-                border: 1px solid #45475a; border-radius: 6px;
-                padding: 8px; font-size: 13px;
-            }
-            QPushButton:hover { background-color: #45475a; }
-            QPushButton:disabled { color: #585b70; border-color: #313244; }
-        """)
         self.end_btn.clicked.connect(self._on_end_session)
         layout.addWidget(self.end_btn)
 
         # Session info
         self._session_info = QLabel("No active session")
-        self._session_info.setStyleSheet("color: #6c7086; font-size: 11px;")
+        self._session_info.setStyleSheet(f"color: {COLORS['overlay0']}; font-size: 11px;")
         self._session_info.setWordWrap(True)
         layout.addWidget(self._session_info)
 
         # Item count
         self._item_count = QLabel("")
-        self._item_count.setStyleSheet("color: #a6e3a1; font-size: 13px; font-weight: bold;")
+        self._item_count.setStyleSheet(f"color: {COLORS['green']}; font-size: 14px; font-weight: 600;")
         layout.addWidget(self._item_count)
 
         layout.addStretch()
@@ -157,7 +124,7 @@ class SessionPanel(QWidget):
 
     def update_session(self, category: str, name: str):
         self._session_info.setText(f"Active: {name}\nCategory: {category}")
-        self._session_info.setStyleSheet("color: #a6e3a1; font-size: 11px;")
+        self._session_info.setStyleSheet(f"color: {COLORS['green']}; font-size: 11px;")
         self.end_btn.setEnabled(True)
         self._item_count.setText("0 items")
 
@@ -166,6 +133,6 @@ class SessionPanel(QWidget):
 
     def clear_session(self):
         self._session_info.setText("No active session")
-        self._session_info.setStyleSheet("color: #6c7086; font-size: 11px;")
+        self._session_info.setStyleSheet(f"color: {COLORS['overlay0']}; font-size: 11px;")
         self.end_btn.setEnabled(False)
         self._item_count.setText("")
